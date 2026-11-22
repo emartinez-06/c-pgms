@@ -1,8 +1,6 @@
-
 #include <inttypes.h>
-#include <stdio.h>     /* fprintf() */
+#include <stdio.h>     /* fprintf(), fopen(), fseek() */
 #include <stdlib.h>    /* EXIT_MACROS */
-#include <string.h>    /* strinlen() */
 #include <sys/stat.h>  /* stat() */
 #include <sys/types.h> /* pid_t */
 #include <sys/wait.h>  /* waitpid() */
@@ -14,15 +12,16 @@ int main(int argc, char *argv[]) {
     exit(EXIT_FAILURE);
   }
   char *filename;
-  char buffer[256];
-  int base, extra, next, count, i, j, fds[2], num_children, psum;
+  int base, extra, next, count, i, j, num_children, psum;
   struct stat file_info;
 
   filename = argv[1];
   sscanf(argv[2], "%d", &num_children);
-  count = stat(filename, &file_info);
+  stat(filename, &file_info);
+  count = file_info.st_size / sizeof(int);
 
   pid_t c_pids[num_children], w;
+  int fds[num_children][2];
 
   if (num_children > count) {
     fprintf(stderr,
@@ -37,7 +36,7 @@ int main(int argc, char *argv[]) {
 
   for (i = 0; i < num_children; i++) {
     int id, n, m;
-    if (pipe(fds) == -1) {
+    if (pipe(fds[i]) == -1) {
       perror("pipe()");
       exit(EXIT_FAILURE);
     }
@@ -50,23 +49,51 @@ int main(int argc, char *argv[]) {
     next = m;
 
     id = c_pids[i] = fork();
-    if (id == 0) {
+    if (id == -1) {
+      perror("fork");
+      exit(EXIT_FAILURE);
     }
+    if (id == 0) {
+      close(fds[i][0]);
+      FILE *fp;
+      int subtotal, k;
+      subtotal = 0;
+      fp = fopen(filename, "rb");
+      fseek(fp, n * sizeof(int), SEEK_SET);
+      for (k = n; k < m; k++) {
+        int val;
+        fread(&val, sizeof(val), 1, fp);
+        subtotal += val;
+      }
+      fclose(fp);
+      write(fds[i][1], &subtotal, sizeof(subtotal));
+      close(fds[i][1]);
+      exit(EXIT_SUCCESS);
+    }
+    close(fds[i][1]);
   }
 
   for (j = 0; j < num_children; j++) {
-    int status, count;
+    int status, subtotal;
+    ssize_t read_bytes;
+    subtotal = 0;
+    read_bytes = read(fds[j][0], &subtotal, sizeof(subtotal));
+    close(fds[j][0]);
     w = waitpid(c_pids[j], &status, 0);
 
     if (w == -1) {
       perror("waitpid");
       exit(EXIT_FAILURE);
     }
-
-    if (WIFEXITED(status)) {
-      rets[j] = WEXITSTATUS(status);
+    if (!WIFEXITED(status) || WEXITSTATUS(status) != EXIT_SUCCESS ||
+        read_bytes != sizeof(subtotal)) {
+      fprintf(stderr, "Could not get subtotal from child %d\n", j);
+      exit(EXIT_FAILURE);
     }
+
+    psum += subtotal;
   }
 
-  exit(EXIT_SUCCESS);
+  printf("%d\n", psum);
+  return (EXIT_SUCCESS);
 }
