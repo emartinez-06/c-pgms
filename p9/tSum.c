@@ -6,11 +6,13 @@
  * Date Modified: 12/3/2026:
  *  - created file
  */
-#include <fcntl.h> /* open(), O_MACROS */
+#include <errno.h>  /* errno */
+#include <fcntl.h>  /* open(), O_MACROS */
+#include <limits.h> /* INT_MAX */
 #include <pthread.h>
 #include <semaphore.h>
 #include <stdio.h>    /* sscanf() */
-#include <stdlib.h>   /* EXIT_MACROS */
+#include <stdlib.h>   /* EXIT_MACROS, strtol() */
 #include <sys/stat.h> /* stat() */
 #include <unistd.h>   /* pipe(), read(), close(), lseek(), write() */
 
@@ -27,29 +29,67 @@ void *worker(void *params) {
   *job->sum = 0;
 
   fd = open(*job->filename, O_RDONLY);
-  lseek(fd, job->n * sizeof(int), SEEK_SET);
+  if (fd == -1) {
+    perror("open");
+    exit(EXIT_FAILURE);
+  }
+  if (lseek(fd, job->n * sizeof(int), SEEK_SET) == -1) {
+    perror("lseek");
+    exit(EXIT_FAILURE);
+  }
   for (i = job->n; i < job->m; ++i) {
-    read(fd, &val, sizeof(int));
+    if (read(fd, &val, sizeof(int)) != sizeof(int)) {
+      const char msg[] = "Could not read an integer\n";
+      write(STDERR_FILENO, msg, sizeof(msg) - 1);
+      exit(EXIT_FAILURE);
+    }
     *job->sum += val;
   }
 
-  close(fd);
+  if (close(fd) == -1) {
+    perror("close");
+    exit(EXIT_FAILURE);
+  }
   return NULL;
 }
 
 int main(int argc, char *argv[]) {
+  if (argc != 3) {
+    const char msg[] = "Usage: tSum <filename> <threads>\n";
+    write(STDERR_FILENO, msg, sizeof(msg) - 1);
+    exit(EXIT_FAILURE);
+  }
   char *filename;
   int num_children, count, base, extra, next, i, j, tsum;
   struct stat file_info;
 
   filename = argv[1];
-  sscanf(argv[2], "%d", &num_children);
-  stat(filename, &file_info);
+  char *end;
+  long val;
+  errno = 0;
+  val = strtol(argv[2], &end, 10);
+  if (errno == ERANGE || val < 1 || val > INT_MAX) {
+    const char msg[] = "Invalid thread count\n";
+    write(STDERR_FILENO, msg, sizeof(msg) - 1);
+    exit(EXIT_FAILURE);
+  }
+  num_children = (int)val;
+  if (stat(filename, &file_info) == -1) {
+    perror("stat()");
+    exit(EXIT_FAILURE);
+  }
 
   count = file_info.st_size / sizeof(int);
   base = count / num_children;
   extra = count % num_children;
   next = 0, tsum = 0;
+
+  if (num_children > count) {
+    char msg[] =
+        "User a smaller num_children: tsum [filename] [ num_children]\n";
+    write(STDERR_FILENO, msg, sizeof(msg) - 1);
+    exit(EXIT_FAILURE);
+  }
 
   pthread_t cids[num_children];
   args jobs[num_children];
@@ -59,7 +99,6 @@ int main(int argc, char *argv[]) {
   sem_init(&semaphore, 0, 1);
 
   for (i = 0; i < num_children; i++) {
-    int ret;
     jobs[i] = (args){
         .filename = &filename,
         .semaphore = &semaphore,
@@ -69,17 +108,44 @@ int main(int argc, char *argv[]) {
     };
     next = jobs[i].m;
 
-    ret = pthread_create(&cids[i], NULL, worker, &jobs[i]);
+    if (pthread_create(&cids[i], NULL, worker, &jobs[i]) != 0) {
+      const char msg[] = "pthread_create failed\n";
+      write(STDERR_FILENO, msg, sizeof(msg) - 1);
+      exit(EXIT_FAILURE);
+    }
   }
 
   for (j = 0; j < num_children; j++) {
-    pthread_join(cids[j], NULL);
+    if (pthread_join(cids[j], NULL) != 0) {
+      const char msg[] = "pthread_join failed\n";
+      write(STDERR_FILENO, msg, sizeof(msg) - 1);
+      exit(EXIT_FAILURE);
+    }
     sem_wait(jobs[j].semaphore);
     tsum += *jobs[j].sum;
     sem_post(jobs[j].semaphore);
   }
 
-  printf("tsum: %d\n", tsum);
+  char digits[32];
+  int start = 32;
+  long long value = tsum;
+
+  if (value < 0) {
+    value = -value;
+  }
+
+  digits[--start] = '\n';
+  do {
+    digits[--start] = '0' + value % 10;
+    value /= 10;
+  } while (value > 0);
+
+  if (tsum < 0) {
+    digits[--start] = '-';
+  }
+
+  write(STDOUT_FILENO, "tSum: ", 6);
+  write(STDOUT_FILENO, digits + start, 32 - start);
 
   exit(EXIT_SUCCESS);
 }
