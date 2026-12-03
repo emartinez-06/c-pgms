@@ -7,6 +7,7 @@
  *  - created file
  */
 #include <fcntl.h> /* open(), O_MACROS */
+#include <pthread.h>
 #include <semaphore.h>
 #include <stdio.h>    /* sscanf() */
 #include <stdlib.h>   /* EXIT_MACROS */
@@ -14,9 +15,15 @@
 #include <unistd.h>   /* pipe(), read(), close(), lseek(), write() */
 
 typedef struct args {
+  char *filename;
   sem_t *semaphore;
-  int *sum;
+  int *sum, n, m;
 } args;
+
+void *worker(void *params) {
+  args *job = params;
+  return NULL;
+}
 
 int main(int argc, char *argv[]) {
   char *filename;
@@ -32,45 +39,24 @@ int main(int argc, char *argv[]) {
   extra = count % num_children;
   next = 0, tsum = 0;
 
-  pid_t cpids[num_children], w;
-  int fds[num_children][2];
+  pthread_t cids[num_children];
+  args jobs[num_children];
+  sem_t semaphore;
 
-  for (i = 0; i < num_children; ++i) {
-    int id, n, m;
-    pipe(fds[i]);
+  sem_init(&semaphore, 0, 1);
+  for (i = 0; i < num_children; i++) {
+    int sum, rc;
+    jobs[i] = (args){
+        .filename = filename,
+        .semaphore = &semaphore,
+        .sum = &sum,
+        .n = next,
+        .m = next + base + (i < extra),
+    };
+    next = jobs[i].m;
 
-    n = next;
-    m = n + base;
-    if (i < extra) {
-      m++;
-    }
-    next = m;
-
-    switch (cpids[i] = fork()) {
-    case -1:
-      perror("fork()");
-      exit(EXIT_FAILURE);
-    case 0:
-      close(fds[i][0]);
-      int subtotal, k, fd;
-      subtotal = 0;
-
-      fd = open(filename, O_RDONLY);
-      lseek(fd, n * sizeof(int), SEEK_SET);
-
-      for (k = n; k < m; ++k) {
-        int val;
-      }
-      close(fd);
-      write(fds[i][1], &subtotal, sizeof(subtotal));
-      close(fds[i][1]);
-      exit(EXIT_SUCCESS);
-    default:
-      close(fds[i][1]);
-      break;
-    }
+    rc = pthread_create(&cids[i], NULL, worker, &jobs[i]);
   }
 
-  printf("filename: %s\nnumber: %d\n", filename, num_children);
   exit(EXIT_SUCCESS);
 }
