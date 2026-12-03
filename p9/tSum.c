@@ -1,11 +1,13 @@
 /*
- * author: erick martinez
+ * File: tSum.c
+ * Author: Erick Martinez
+ * Instructor: Prof. Aars
+ * Course: CSI 3336
+ * Assignment: Project 9
  *
- *
- *
- * Date Modified: 12/3/2026:
- *  - created file
+ * Sum binary integers in parallel using worker threads.
  */
+
 #include <errno.h>  /* errno */
 #include <fcntl.h>  /* open(), O_MACROS */
 #include <limits.h> /* INT_MAX */
@@ -22,11 +24,15 @@ typedef struct args {
   int *sum, n, m;
 } args;
 
+/*
+ * worker sums the integers in its assigned range [n, m).
+ * Stores the subtotal in the job's result slot and returns NULL.
+ */
 void *worker(void *params) {
-  /* calculates [n, m) sum */
   args *job = params;
   int fd, i, val;
-  *job->sum = 0;
+  int local_sum;
+  local_sum = 0;
 
   fd = open(*job->filename, O_RDONLY);
   if (fd == -1) {
@@ -43,8 +49,12 @@ void *worker(void *params) {
       write(STDERR_FILENO, msg, sizeof(msg) - 1);
       exit(EXIT_FAILURE);
     }
-    *job->sum += val;
+    local_sum += val;
   }
+
+  sem_wait(job->semaphore);
+  *job->sum = local_sum;
+  sem_post(job->semaphore);
 
   if (close(fd) == -1) {
     perror("close");
@@ -53,6 +63,11 @@ void *worker(void *params) {
   return NULL;
 }
 
+/*
+ * main reads the filename and thread count from the command line.
+ * Divides the file among the threads, joins them, and prints the total.
+ * Exits with EXIT_SUCCESS or EXIT_FAILURE.
+ */
 int main(int argc, char *argv[]) {
   if (argc != 3) {
     const char msg[] = "Usage: tSum <filename> <threads>\n";
@@ -121,10 +136,9 @@ int main(int argc, char *argv[]) {
       write(STDERR_FILENO, msg, sizeof(msg) - 1);
       exit(EXIT_FAILURE);
     }
-    sem_wait(jobs[j].semaphore);
     tsum += *jobs[j].sum;
-    sem_post(jobs[j].semaphore);
   }
+  sem_destroy(&semaphore);
 
   char digits[32];
   int start = 32;
