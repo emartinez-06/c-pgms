@@ -52,9 +52,17 @@ void *worker(void *params) {
     local_sum += val;
   }
 
-  sem_wait(job->semaphore);
-  *job->sum = local_sum;
-  sem_post(job->semaphore);
+  while (sem_wait(job->semaphore) == -1) {
+    if (errno != EINTR) {
+      perror("sem_wait");
+      exit(EXIT_FAILURE);
+    }
+  }
+  *job->sum += local_sum;
+  if (sem_post(job->semaphore) == -1) {
+    perror("sem_post");
+    exit(EXIT_FAILURE);
+  }
 
   if (close(fd) == -1) {
     perror("close");
@@ -108,16 +116,24 @@ int main(int argc, char *argv[]) {
 
   pthread_t *cids = malloc((size_t)num_children * sizeof(*cids));
   args *jobs = malloc((size_t)num_children * sizeof(*jobs));
-  int *sums = malloc((size_t)num_children * sizeof(*sums));
+  int *total = malloc(sizeof(*total));
   sem_t *semaphore = malloc(sizeof(*semaphore));
 
-  sem_init(semaphore, 0, 1);
+  if (cids == NULL || jobs == NULL || total == NULL || semaphore == NULL) {
+    perror("malloc");
+    exit(EXIT_FAILURE);
+  }
+  if (sem_init(semaphore, 0, 1) == -1) {
+    perror("sem_init");
+    exit(EXIT_FAILURE);
+  }
+  *total = 0;
 
   for (i = 0; i < num_children; i++) {
     jobs[i] = (args){
         .filename = &filename,
         .semaphore = semaphore,
-        .sum = &sums[i],
+        .sum = total,
         .n = next,
         .m = next + base + (i < extra),
     };
@@ -136,13 +152,17 @@ int main(int argc, char *argv[]) {
       write(STDERR_FILENO, msg, sizeof(msg) - 1);
       exit(EXIT_FAILURE);
     }
-    tsum += *jobs[j].sum;
   }
-  sem_destroy(semaphore);
+  tsum = *total;
+  if (sem_destroy(semaphore) == -1) {
+    perror("sem_destroy");
+    exit(EXIT_FAILURE);
+  }
   free(semaphore);
-  free(sums);
+  free(total);
   free(jobs);
   free(cids);
+
   char digits[32];
   int start = 32;
   long long value = tsum;
