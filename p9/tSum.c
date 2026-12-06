@@ -106,17 +106,17 @@ int main(int argc, char *argv[]) {
     exit(EXIT_FAILURE);
   }
 
-  pthread_t cids[num_children];
-  args jobs[num_children];
-  int sums[num_children];
-  sem_t semaphore;
+  pthread_t *cids = malloc((size_t)num_children * sizeof(*cids));
+  args *jobs = malloc((size_t)num_children * sizeof(*jobs));
+  int *sums = malloc((size_t)num_children * sizeof(*sums));
+  sem_t *semaphore = malloc(sizeof(*semaphore));
 
-  sem_init(&semaphore, 0, 1);
+  sem_init(semaphore, 0, 1);
 
   for (i = 0; i < num_children; i++) {
     jobs[i] = (args){
         .filename = &filename,
-        .semaphore = &semaphore,
+        .semaphore = semaphore,
         .sum = &sums[i],
         .n = next,
         .m = next + base + (i < extra),
@@ -138,8 +138,11 @@ int main(int argc, char *argv[]) {
     }
     tsum += *jobs[j].sum;
   }
-  sem_destroy(&semaphore);
-
+  sem_destroy(semaphore);
+  free(semaphore);
+  free(sums);
+  free(jobs);
+  free(cids);
   char digits[32];
   int start = 32;
   long long value = tsum;
